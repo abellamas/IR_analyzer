@@ -78,6 +78,27 @@ Las diferencias máximas de STI quedan por debajo del 3 % del índice y por deba
 
 **Caso analítico** (`test_compute_sti.py`): con una IR exponencial ideal el programa da STI 0,585 contra 0,588 teórico, y MTI de 1 kHz de 0,588 contra 0,588 teórico.
 
+### Validación a futuro
+
+La validación actual alcanza para el TP 4, pero tiene huecos que conviene cerrar antes de usar el programa en otros proyectos.
+
+**Limitaciones de lo hecho hasta ahora**
+
+- **Un solo recinto.** Todas las IR son del hipódromo: un recinto abierto, con poca reverberación y siempre la misma cadena de medición. Falta probar recintos cerrados con TR alto, donde la degradación temporal pesa mucho más.
+- **Contra Aurora, una sola IR** y sin enmascaramiento.
+- **STI femenino de EASERA.** En una prueba anterior EASERA dio el STI femenino igual al masculino, lo que es sospechoso. Por eso la coincidencia en el STI femenino tiene menos peso que en el masculino.
+- **Graves con SNR negativa.** En 125 y 250 Hz quedan diferencias de MTI de hasta 0,15 que no cambian el STI, pero no se sabe cuál de los dos programas está bien.
+- **TR sin validar.** No se comparó con otro software, y su test falla con una IR sintética sin ruido.
+- **Método directo.** No hay comparación contra un medidor de STIPA en el lugar.
+
+**Próximos pasos, de mayor a menor rendimiento**
+
+1. **Casos sintéticos con solución cerrada.** Con IR exponenciales de distintos T y distintas SNR, la MTF tiene fórmula exacta: $m(F) = \left[1+\left(2\pi F\,T/13{,}8\right)^2\right]^{-1/2}\cdot\left[1+10^{-\mathrm{SNR}/10}\right]^{-1}$. Habría que sumarlos a los tests, cubriendo voz masculina y femenina, con y sin enmascaramiento.
+2. **Otro recinto contra Aurora y EASERA:** IR de un recinto cerrado, por ejemplo un aula con TR de alrededor de 1 s, en 5 a 10 posiciones, con enmascaramiento.
+3. **Revisar el STI femenino** con la versión actual de EASERA y con Aurora.
+4. **Validar el TR** contra EASERA o Aurora con las mismas IR, y agregar un respaldo para el caso sin piso de ruido.
+5. **Comparar con el método directo** midiendo con un medidor de STIPA en algunas posiciones.
+
 ## Archivos
 
 | Archivo | Contenido |
