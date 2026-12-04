@@ -62,6 +62,10 @@ Se informa el STI con ruido, que es la condición de uso, y sin ruido, que corre
 | MTI, de 500 Hz a 8 kHz | — | ≤ 0,04 |
 | MTI, en 125 y 250 Hz | — | hasta 0,15 |
 
+| STI masculino | STI femenino | MTI por octava |
+|---|---|---|
+| ![STI masculino](docs/validacion/easera_male.png) | ![STI femenino](docs/validacion/easera_female.png) | ![MTI](docs/validacion/easera_mti.png) |
+
 Las diferencias máximas de STI quedan por debajo del 3 % del índice y por debajo de la JND de 0,03. Las diferencias mayores en 125 y 250 Hz aparecen en posiciones con relación señal a ruido negativa, donde pequeñas diferencias de implementación pesan mucho. Como esas bandas tienen poco peso, no cambian el STI final.
 
 **Contra Aurora 5.0 y EASERA en una misma IR**, la del sector A, toma 1, micrófono 1, con corrección por ruido y sin enmascaramiento:
