@@ -17,8 +17,8 @@ def _ir_sintetica(t60, dur=3.0, sr=SR, seed=0):
 def test_t30_y_edt_cercanos_al_t60_real():
     t60_real = 1.2
     ir = _ir_sintetica(t60_real)
-    t, l_db, noise_power, t_cross = schroeder_decay_db(ir, SR)
-    edt, t20, t30 = edt_t20_t30(t, l_db)
+    t, l_db, _l_abs, noise_power, t_cross = schroeder_decay_db(ir, SR)
+    edt, t20, t30, *_ = edt_t20_t30(t, l_db)
     assert abs(t30 - t60_real) < 0.1, f"T30 {t30} lejos del T60 real {t60_real}"
     assert abs(t20 - t60_real) < 0.1, f"T20 {t20} lejos del T60 real {t60_real}"
     assert abs(edt - t60_real) < 0.15, f"EDT {edt} lejos del T60 real {t60_real}"

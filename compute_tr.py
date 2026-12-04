@@ -196,7 +196,7 @@ def schroeder_decay_db(h, sr, ventana_suavizado_ms=20.0, noise_correction=True):
     e_full = hA ** 2
     noise_power, n_cross = _lundeby(e_full, sr, ventana_suavizado_ms=ventana_suavizado_ms)
     if noise_power is None:
-        return None, None, float("nan"), float("nan")
+        return None, None, None, float("nan"), float("nan")
     n_cross = int(np.clip(n_cross, 2, len(e_full)))
     e = e_full[:n_cross]
 
@@ -208,11 +208,11 @@ def schroeder_decay_db(h, sr, ventana_suavizado_ms=20.0, noise_correction=True):
         e_corr = e_raw
 
     if e_corr[0] <= 0:
-        return None, None, noise_power, n_cross / sr
+        return None, None, None, noise_power, n_cross / sr
     valido = e_corr > 0
     ultimo = int(np.argmax(~valido)) if not np.all(valido) else n_cross
     if ultimo < 2:
-        return None, None, noise_power, n_cross / sr
+        return None, None, None, noise_power, n_cross / sr
 
     e_corr = e_corr[:ultimo]
     t = np.arange(ultimo) / sr
@@ -267,7 +267,7 @@ def _recortar_padding_final(ir, margen_ratio=1e-9):
 def calcular_tr(ir, sr, bands="1/1", fmin=100, fmax=5000, noise_correction=True):
     ir = _recortar_padding_final(ir)
     fb = FilterBank(sr=sr, bands=bands, fmin=fmin, fmax=fmax)
-    ir_bands = fb.filter_bands(ir)
+    ir_bands = fb.filter_bands(ir, zero_phase=False)
 
     resultados = {}
     for f_nom in fb.center_freqs_nominal:

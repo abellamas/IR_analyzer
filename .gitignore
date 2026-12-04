@@ -3,3 +3,10 @@ rir sintetica/
 .venv/
 __pycache__/
 *.pyc
+gui_settings.json
+
+# Datos de medicion y artefactos de compilacion
+resultados_IR_analyzer/
+build/
+dist/
+*.spec

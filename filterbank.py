@@ -6,7 +6,7 @@ Uses staged decimation for numerical stability across 20 Hz – 20 kHz.
 """
 
 import numpy as np
-from scipy.signal import butter, sosfiltfilt, decimate as _scipy_decimate
+from scipy.signal import butter, sosfilt, sosfiltfilt, decimate as _scipy_decimate
 
 # ── IEC 61260-1 nominal center frequencies ────────────────────────────────────
 
@@ -24,7 +24,13 @@ _ALL_IEC_NOMINALS = set(_NOMINAL_OCTAVE + _NOMINAL_THIRD)
 # ── Default filter order per band resolution N ────────────────────────────────
 # Narrower bands require higher order to maintain adequate selectivity.
 
-_DEFAULT_ORDER = {1: 4, 3: 6, 6: 8, 12: 12, 24: 16}
+# butter(N, bandpass) en scipy da 2N polos: N=12 -> 24 polos (1/1), N=4 -> 8 polos (1/3).
+# Octava: orden 12 (24 polos). Con orden 3 la octava IIR leia hasta 5 dB mas que la FFT (faldas suaves dejan pasar
+# bandas vecinas mas fuertes, aun dentro de la mascara clase 1); con 12 queda a ~0.3 dB (diag_filtros_octava.py).
+_DEFAULT_ORDER = {1: 12, 3: 4, 6: 8, 12: 12, 24: 16}
+
+# IEC 61260-1 §5.4: base 10, G = 10^(3/10)
+_G = 10 ** (3 / 10)
 
 # ── Decimation groups ─────────────────────────────────────────────────────────
 # (max_nominal_fc, [staged decimation factors])
@@ -38,6 +44,18 @@ _GROUPS = [
     (2500,  [5]),
     (20000, []),
 ]
+
+# Octavas: la mascara IEC 61260-1 clase 1 exige fc <= ~sr_work/40 por el alabeo de la
+# transformacion bilineal (250 Hz a 960 Hz y 2000 Hz a 9600 Hz la violaban).
+_GROUPS_OCTAVE = [
+    (125,   [5, 10]),
+    (1000,  [5]),
+    (20000, []),
+]
+
+# Mascara clase 1 de la IEC 61260-1 (octava): (exponente de G, atenuacion min dB, max dB), mismos puntos que check_iec61260.py
+MASCARA_C1 = [(0, -.4, .4), (1/8, -.4, .5), (1/4, -.4, .7), (3/8, -.4, 1.4), (.5 - 1e-6, -.4, 5.3),
+              (.5 + 1e-6, 1.2, np.inf), (1, 16.6, np.inf), (2, 40.5, np.inf), (3, 60, np.inf), (4, 70, np.inf)]
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -74,8 +92,8 @@ class FilterBank:
     """
     Fractional octave filter bank with IEC 61260-1 compliance.
 
-    - 1/1 and 1/3 octave: IEC 61260-1 nominal frequencies + base-2 exact values
-    - 1/6, 1/12, 1/24:    generated via base-2 formula; IEC nominals reused where
+    - 1/1 and 1/3 octave: IEC 61260-1 nominal frequencies + base-10 exact values
+    - 1/6, 1/12, 1/24:    generated via base-10 formula (IEC 61260-1 §5.4); IEC nominals reused where
                           they match within 2%, otherwise rounded to 3 sig figs
 
     Uses staged decimation for low-frequency numerical stability.
@@ -97,7 +115,7 @@ class FilterBank:
     print(fb.center_freqs_exact)                   # used internally for filters
     """
 
-    def __init__(self, sr=44100, bands='1/3', fmin=20, fmax=20000, order=None):
+    def __init__(self, sr=44100, bands='1/3', fmin=20, fmax=20000, order=None, verbose=False):
         if bands not in _VALID_BANDS:
             raise ValueError(f"bands must be one of {_VALID_BANDS}")
 
@@ -107,27 +125,25 @@ class FilterBank:
         self.order = order if order is not None else _DEFAULT_ORDER[self.N]
 
         # Band edge: f_lo = f_c / edge,  f_hi = f_c × edge
-        self._edge = 2 ** (1 / (2 * self.N))
-        self.edge = self._edge  # alias publico (bandwidth(fc) = fc*(edge - 1/edge))
+        self._edge = _G ** (1 / (2 * self.N))
 
         self.center_freqs_exact, self.center_freqs_nominal = \
             self._compute_center_freqs(fmin, fmax)
 
         self._groups = self._build_filters()
-        self._print_summary()
+        if verbose:  # resumen de grupos de decimacion, solo para depurar
+            self._print_summary()
 
     # ── Frequency generation ──────────────────────────────────────────────────
 
     def _compute_center_freqs(self, fmin, fmax):
         N = self.N
-        # Generate candidate n indices with margin
-        n_min = int(np.floor(N * np.log2(fmin / 1000))) - 1
-        n_max = int(np.ceil(N * np.log2(fmax / 1000)))  + 1
-
         exact   = []
         nominal = []
-        for n in range(n_min, n_max + 1):
-            fe   = 1000.0 * 2 ** (n / N)
+        for x in range(-6 * N - 1, 5 * N + 2):
+            # IEC 61260-1 §5.4: b impar -> x/b ; b par -> (2x+1)/(2b)
+            e    = x / N if N % 2 else (2 * x + 1) / (2 * N)
+            fe   = 1000.0 * _G ** e
             fn   = _to_nominal(fe)
             # Keep only bands whose nominal falls within [fmin, fmax]
             if fmin * 0.99 <= fn <= fmax * 1.01:
@@ -143,7 +159,7 @@ class FilterBank:
         assigned = set()
         pairs    = list(zip(self.center_freqs_nominal, self.center_freqs_exact))
 
-        for max_fc, dec_stages in _GROUPS:
+        for max_fc, dec_stages in (_GROUPS_OCTAVE if self.N == 1 else _GROUPS):
             sr_work = self.sr
             for d in dec_stages:
                 sr_work = sr_work // d
@@ -190,7 +206,12 @@ class FilterBank:
         for group in self._groups:
             sig_dec = self._decimate(signal, group['dec_stages'])
             for f_nom in group['freqs']:
-                filtered           = sosfiltfilt(group['filters'][f_nom], sig_dec)
+                filtered = sosfilt(group['filters'][f_nom], sig_dec)
+                # ponytail: sosfilt (1 pasada; filtfilt elevaria |H| al cuadrado y violaria la
+                # Tabla 1 clase 1). Se descarta el transitorio (~10/B s, tope: mitad de la senal).
+                B        = f_nom * (self._edge - 1 / self._edge)
+                n_skip   = min(int(10 * group['sr_work'] / B), len(filtered) // 2)
+                filtered = filtered[n_skip:]
                 rms                = np.sqrt(np.mean(filtered ** 2))
                 levels[idx[f_nom]] = 20 * np.log10(rms / p_ref + 1e-12)
 
@@ -220,20 +241,23 @@ class FilterBank:
 
     # ── Public API ────────────────────────────────────────────────────────────
 
-    def filter_bands(self, signal):
+    def filter_bands(self, signal, zero_phase=False):
         """
         Filtra la senal banda por banda en el dominio temporal (no colapsa a Leq),
-        reutilizando la misma decimacion escalonada y los mismos filtros que leq().
+        con la misma decimacion escalonada y los mismos filtros que leq().
+        zero_phase=True: sosfiltfilt (fase cero, disponible pero sin uso).
+        zero_phase=False (default): sosfilt de una pasada, SIN descartar el transitorio (para IR).
 
         Returns
         -------
         dict {freq_nominal: (senal_filtrada, sr_usado)}
         """
+        filt = sosfiltfilt if zero_phase else sosfilt
         out = {}
         for group in self._groups:
             sig_dec = self._decimate(signal, group['dec_stages'])
             for f_nom in group['freqs']:
-                out[f_nom] = (sosfiltfilt(group['filters'][f_nom], sig_dec), group['sr_work'])
+                out[f_nom] = (filt(group['filters'][f_nom], sig_dec), group['sr_work'])
         return out
 
     def leq(self, signal, p_ref=20e-6, method='iir'):
@@ -285,3 +309,27 @@ class FilterBank:
         fn = self.center_freqs_nominal
         return (f"FilterBank(bands='{self.bands}', sr={self.sr}, order={self.order}, "
                 f"n_bands={len(fn)}, fmin={fn[0]}, fmax={fn[-1]})")
+
+
+def margenes_mascara_octava(fb, dur=3.0):
+    """Margen [dB] a la mascara clase 1 (MASCARA_C1) de cada octava de fb, medido con tonos puros a traves de
+    toda la cadena (decimacion + filtro + leq). Devuelve {fc: (margen minimo, frecuencia critica)}; < 0 = viola."""
+    out = {}
+    for i, fc in enumerate(fb.center_freqs_nominal):
+        peor = (np.inf, None)
+        for e, lo, hi in MASCARA_C1:
+            for f in (fc * _G ** e, fc / _G ** e):
+                if f > 0.45 * fb.sr or f < 5:
+                    continue
+                t = np.arange(int(dur * fb.sr)) / fb.sr
+                a = -fb.leq(np.sqrt(2) * np.sin(2 * np.pi * f * t), p_ref=1.0)[1][i]
+                peor = min(peor, (min(a - lo, hi - a), round(f)))
+        out[fc] = peor
+    return out
+
+
+if __name__ == "__main__":  # self-check: ninguna octava 125-8k se sale de la mascara clase 1 (48 kHz)
+    for sr in (48000, 44100):
+        for fc, (m, f) in margenes_mascara_octava(FilterBank(sr=sr, bands='1/1', fmin=125, fmax=8000)).items():
+            assert m >= 0, f"octava {fc} Hz (sr {sr}) viola la mascara en {f} Hz ({m:.2f} dB)"
+    print("OK: octavas 125-8k dentro de la mascara clase 1")
