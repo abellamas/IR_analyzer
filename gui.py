@@ -67,6 +67,36 @@ def fig_mti(media, sigma, sti, umbral=UMBRAL_STI, size=(3.5, 2.3)):
     return f
 
 
+def fig_ir(ruta, size=(3.5, 2.3)):
+    """IR normalizada (arriba) y en dB (abajo). None si no se puede leer o está vacía."""
+    try:
+        h, sr = sf.read(ruta, always_2d=False)
+    except Exception:
+        return None
+    h = to_mono(h)
+    mx = np.max(np.abs(h)) if h.size else 0
+    if mx <= 0:
+        return None
+    h = h / mx
+    t = np.arange(len(h)) / sr
+    f = Figure(figsize=(size[0], size[1] * 1.6 if size[1] < 3 else size[1]))  # popup chico: más alto; modal: entra en la ventana
+    a1 = f.add_subplot(211)
+    a2 = f.add_subplot(212, sharex=a1)
+    a1.plot(t, h, lw=0.6, color=COLOR)
+    a1.set_ylabel("Amplitud normalizada", fontsize=8)
+    a2.plot(t, 20 * np.log10(np.maximum(np.abs(h), 1e-12)), lw=0.6, color=COLOR)
+    a2.set_ylim(-90, 3)
+    a2.set_ylabel("Nivel [dB]", fontsize=8)
+    a2.set_xlabel("Tiempo [s]", fontsize=8)
+    for a in (a1, a2):
+        a.tick_params(labelsize=7)
+        a.grid(True, color="0.85", lw=0.4)
+        for sp in ("top", "right"):
+            a.spines[sp].set_visible(False)
+    f.tight_layout()
+    return f
+
+
 def guardar_figura(fig, ruta):
     """PNG o PDF según la extensión, 300 dpi, bbox ajustado."""
     fig.savefig(ruta, dpi=300, bbox_inches="tight")
@@ -152,120 +182,110 @@ class App(tk.Tk):
     # ---------------- Tab: Extraer IR ----------------
 
     def _build_tab_ir(self, root):
-        self.filtro_path = tk.StringVar(value=DEFAULT_FILTRO)
+        """Tres paneles en forma de lista, como el paso 1 de STI: filtro inverso, sweeps e IR extraídas.
+        Nada precargado. Hover sobre una IR: gráfico normalizado y en dB; clic derecho: Ver gráfico."""
+        self.filtro_path = tk.StringVar()
         self.audio_paths = []
         cfg = _load_settings()
         self.outdir = tk.StringVar(value=cfg.get("outdir", DEFAULT_OUTDIR))
         self.ir_seconds = tk.StringVar(value=str(cfg.get("ir_seconds", 2.0)))
 
-        pad = {"padx": 8, "pady": 4}
-
-        f1 = ttk.Frame(root)
-        f1.pack(fill="x", **pad)
-        ttk.Button(f1, text="Elegir filtro inverso...", command=self.pick_filtro).pack(side="left")
-        ttk.Label(f1, textvariable=self.filtro_path).pack(side="left", padx=6)
-
-        f2 = ttk.Frame(root)
-        f2.pack(fill="x", **pad)
-        ttk.Button(f2, text="Elegir audios...", command=self.pick_audios).pack(side="left")
-        self.audio_count_lbl = ttk.Label(f2, text="0 audios seleccionados")
-        self.audio_count_lbl.pack(side="left", padx=6)
-
-        f3 = ttk.Frame(root)
-        f3.pack(fill="x", **pad)
-        ttk.Button(f3, text="Carpeta de salida...", command=self.pick_outdir).pack(side="left")
-        ttk.Label(f3, textvariable=self.outdir).pack(side="left", padx=6)
-
-        f4 = ttk.Frame(root)
-        f4.pack(fill="x", **pad)
-        ttk.Label(f4, text="Duración IR (s):").pack(side="left")
-        ttk.Entry(f4, textvariable=self.ir_seconds, width=6).pack(side="left", padx=4)
-
-        self.run_btn = ttk.Button(root, text="Procesar", command=self.run)
-        self.run_btn.pack(pady=4)
-
-        self.log = tk.Text(root, height=6)
-        self.log.pack(fill="x", **pad)
-
         pw = ttk.PanedWindow(root, orient="horizontal")
-        pw.pack(fill="both", expand=True, **pad)
-        left = ttk.Frame(pw)
-        right = ttk.Frame(pw)
-        pw.add(left, weight=1)
-        pw.add(right, weight=4)
+        pw.pack(fill="both", expand=True, padx=8, pady=4)
+        izq = ttk.PanedWindow(pw, orient="vertical")
+        pw.add(izq, weight=1)
 
-        sb = ttk.Scrollbar(left, orient="vertical")
-        self.ir_list = tk.Listbox(left, width=24, exportselection=False, yscrollcommand=sb.set)
-        sb.config(command=self.ir_list.yview)
-        sb.pack(side="right", fill="y")
-        self.ir_list.pack(side="left", fill="both", expand=True)
-        self.ir_list.bind("<<ListboxSelect>>", self.plot_selected_ir)
+        def panel(parent, titulo, cargar, vaciar, tip):
+            fr = ttk.Frame(parent)
+            cab = ttk.Frame(fr)
+            cab.pack(fill="x", pady=(0, 2))
+            ttk.Label(cab, text=titulo, font=("TkDefaultFont", 9, "bold")).pack(side="left")
+            b = ttk.Button(cab, text="Cargar", command=cargar)
+            b.pack(side="left", padx=8)
+            Tooltip(b, tip)
+            d = ttk.Button(cab, text="🗑", width=3, command=vaciar)
+            d.pack(side="left")
+            Tooltip(d, "Vaciar")
+            cuerpo = ttk.Frame(fr)
+            cuerpo.pack(fill="both", expand=True)
+            t = ttk.Treeview(cuerpo, show="tree", selectmode="browse")
+            sc = ttk.Scrollbar(cuerpo, orient="vertical", command=t.yview)
+            t.configure(yscrollcommand=sc.set)
+            sc.pack(side="right", fill="y")
+            t.pack(side="left", fill="both", expand=True)
+            return fr, t
 
-        self.ir_fig = plt.Figure(figsize=(6, 4), dpi=100)
-        self.ir_ax_wave = self.ir_fig.add_subplot(211)
-        self.ir_ax_db = self.ir_fig.add_subplot(212, sharex=self.ir_ax_wave)
-        self.ir_canvas = FigureCanvasTkAgg(self.ir_fig, master=right)
-        NavigationToolbar2Tk(self.ir_canvas, right).update()
-        self.ir_canvas.get_tk_widget().pack(fill="both", expand=True)
+        fr, self.ir_tfil = panel(izq, "Filtro inverso", self._ir_cargar_filtro,
+                                 lambda: self._ir_poner_filtro(""), "Un archivo WAV con el filtro inverso del sweep.")
+        self.ir_tfil.configure(height=2)
+        izq.add(fr, weight=0)
+        fr, self.ir_tsw = panel(izq, "Sweeps", self._ir_cargar_sweeps, self._ir_vaciar_sweeps,
+                                "Grabaciones del sweep. Se pueden cargar varias veces y se acumulan.")
+        izq.add(fr, weight=1)
+        fr, self.ir_tree = panel(pw, "IR extraídas", self._ir_cargar_irs,
+                                 lambda: self.ir_tree.delete(*self.ir_tree.get_children()),
+                                 "Agrega IR ya extraídas para verlas.")
+        pw.add(fr, weight=1)
+        t = self.ir_tree
+        t.bind("<Motion>", lambda e: self._w_hover(t, e, None))
+        t.bind("<Leave>", lambda _e: self._w_ocultar())
+        t.bind("<Button-3>", lambda e: self._w_menu(t, e, None))
+        t.bind("<<TreeviewSelect>>", lambda _e: self._w_seguir(t, None))
 
-        self.refresh_ir_list()
+        f = ttk.Frame(root)
+        f.pack(fill="x", padx=8, pady=4)
+        ttk.Button(f, text="Carpeta de salida...", command=self.pick_outdir).pack(side="left")
+        ttk.Label(f, textvariable=self.outdir).pack(side="left", padx=6)
+        f = ttk.Frame(root)
+        f.pack(fill="x", padx=8, pady=4)
+        ttk.Label(f, text="Duración IR [s]:").pack(side="left")
+        ttk.Entry(f, textvariable=self.ir_seconds, width=6).pack(side="left", padx=4)
+        self.run_btn = ttk.Button(f, text="Procesar", command=self.run)
+        self.run_btn.pack(side="right")
+        self.ir_tipo = tk.StringVar(value="lineal")
+        for txt, v, tip in (("IR full", "completa", "Toda la deconvolución, con la distorsión armónica en tiempo negativo. Ignora la duración."),
+                            ("IR lineal", "lineal", "Solo la parte lineal, desde el pico y con la duración elegida, sin los armónicos. Es la que sirve para STI y TR.")):
+            r = ttk.Radiobutton(f, text=txt, value=v, variable=self.ir_tipo)
+            r.pack(side="right", padx=6)
+            Tooltip(r, tip)
 
-    def refresh_ir_list(self):
-        self.ir_list.delete(0, "end")
-        d = self.outdir.get()
-        if os.path.isdir(d):
-            for n in sorted(os.listdir(d)):
-                if n.endswith("_IR.wav"):
-                    self.ir_list.insert("end", n)
+        self.log = tk.Text(root, height=5)
+        self.log.pack(fill="x", padx=8, pady=4)
 
-    def plot_selected_ir(self, _event=None):
-        sel = self.ir_list.curselection()
-        if not sel:
-            return
-        name = self.ir_list.get(sel[0])
-        try:
-            h, sr = sf.read(os.path.join(self.outdir.get(), name), always_2d=False)
-        except Exception as e:
-            self.print_log(f"Error leyendo {name}: {e}")
-            return
-        h = to_mono(h)
-        mx = np.max(np.abs(h)) if h.size else 0
-        if mx <= 0:
-            self.print_log(f"{name}: IR vacía o nula.")
-            return
-        h = h / mx
-        t = np.arange(len(h)) / sr
-        db = 20 * np.log10(np.maximum(np.abs(h), 1e-12))
-        for ax in (self.ir_ax_wave, self.ir_ax_db):
-            ax.clear()
-            ax.grid(True, linestyle="--", alpha=0.4)
-        self.ir_ax_wave.plot(t, h, linewidth=0.6)
-        self.ir_ax_wave.set_ylabel("Amplitud normalizada")
-        self.ir_ax_wave.set_title(name)
-        self.ir_ax_db.plot(t, db, linewidth=0.6)
-        self.ir_ax_db.set_ylim(-90, 0)
-        self.ir_ax_db.set_ylabel("Nivel [dB]")
-        self.ir_ax_db.set_xlabel("Tiempo [s]")
-        self.ir_fig.tight_layout()
-        self.ir_canvas.draw()
-
-    def pick_filtro(self):
-        p = filedialog.askopenfilename(title="Filtro inverso", filetypes=[("WAV", "*.wav")])
+    def _ir_poner_filtro(self, p):
+        self.filtro_path.set(p)
+        self.ir_tfil.delete(*self.ir_tfil.get_children())
         if p:
-            self.filtro_path.set(p)
+            self.ir_tfil.insert("", "end", iid=p, text=os.path.basename(p))
 
-    def pick_audios(self):
-        ps = filedialog.askopenfilenames(title="Audios a procesar", filetypes=[("WAV", "*.wav")])
+    def _ir_cargar_filtro(self):
+        ps = self._w_pedir("filtro", "Filtro inverso")
         if ps:
-            self.audio_paths = list(ps)
-            self.audio_count_lbl.config(text=f"{len(self.audio_paths)} audios seleccionados")
+            self._ir_poner_filtro(ps[0])
+
+    def _ir_cargar_sweeps(self):
+        for p in sorted(self._w_pedir("sweep", "Sweeps a procesar"), key=sti_lote.natural):
+            if p not in self.audio_paths:
+                self.audio_paths.append(p)
+                self.ir_tsw.insert("", "end", iid=p, text=os.path.basename(p))
+
+    def _ir_vaciar_sweeps(self):
+        self.audio_paths = []
+        self.ir_tsw.delete(*self.ir_tsw.get_children())
+
+    def _ir_agregar_ir(self, p):
+        if not self.ir_tree.exists(p):
+            self.ir_tree.insert("", "end", iid=p, text=os.path.basename(p))
+
+    def _ir_cargar_irs(self):
+        for p in sorted(self._w_pedir("ir_vista", "IR a visualizar"), key=sti_lote.natural):
+            self._ir_agregar_ir(p)
 
     def pick_outdir(self):
         p = filedialog.askdirectory(title="Carpeta de salida")
         if p:
             self.outdir.set(p)
             _save_settings({**_load_settings(), "outdir": p})
-            self.refresh_ir_list()
 
     def print_log(self, msg):
         self.log.insert("end", msg + "\n")
@@ -290,9 +310,9 @@ class App(tk.Tk):
 
         self.run_btn.config(state="disabled")
         self.log.delete("1.0", "end")
-        threading.Thread(target=self.process, args=(ir_seconds,), daemon=True).start()
+        threading.Thread(target=self.process, args=(ir_seconds, self.ir_tipo.get() == "completa"), daemon=True).start()
 
-    def process(self, ir_seconds):
+    def process(self, ir_seconds, completa=False):
         outdir = self.outdir.get() or DEFAULT_OUTDIR
         os.makedirs(outdir, exist_ok=True)
 
@@ -309,20 +329,21 @@ class App(tk.Tk):
             rec = to_mono(rec)
             full = dec(rec)
             # inicio = final del filtro, fin = duración fija, normalizada, PCM_24
-            ir, start, peak = extract_ir(full, sr, 0, ir_seconds, start_mode="filter",
-                                         end_mode="fixed", inv_filter_len=dec.lf)
+            # completa: toda la salida de la deconvolución (armónicos en tiempo negativo incluidos)
+            ir, start, peak = extract_ir(full, sr, 0, ir_seconds, start_mode="full" if completa else "filter",
+                                         end_mode="full" if completa else "fixed", inv_filter_len=dec.lf)
             mx = np.max(np.abs(ir))
             if mx > 0:
                 ir = ir / mx * 0.5
 
             stem, _ = os.path.splitext(os.path.basename(path))
-            out_path = os.path.join(outdir, stem + "_IR.wav")
+            out_path = os.path.join(outdir, stem + ("_IR_full.wav" if completa else "_IR.wav"))
             sf.write(out_path, ir.astype("float32"), sr, subtype="PCM_24")
+            self.after(0, self._ir_agregar_ir, out_path)
             self.after(0, self.print_log,
                        f"  [{i}/{len(self.audio_paths)}] {stem}  ->  inicio@{start/sr:.3f}s  pico@{peak/sr:.3f}s  IR={len(ir)/sr:.2f}s")
 
         self.after(0, self.print_log, "\nListo. Salida en: " + outdir)
-        self.after(0, self.refresh_ir_list)
         self.after(0, lambda: self.run_btn.config(state="normal"))
 
     # ---------------- Tab: STI (wizard de 3 pasos, un sector por vez) ----------------
@@ -755,6 +776,8 @@ class App(tk.Tk):
 
     def _w_fig_fila(self, t, fila, ylabel, size):
         """Figura de la fila (None si no tiene gráfico, p. ej. 'σ'): la usan el popup del hover y el modal."""
+        if t is self.ir_tree:
+            return fig_ir(fila, size)
         if t is self.w_tr:
             if fila not in self.w_hv_datos:
                 return None
@@ -795,6 +818,8 @@ class App(tk.Tk):
 
     def _w_nombre(self, t, fila):
         """Nombre sugerido: prefijo de la tabla + ruta de la fila (p. ej. MTI_Sector_A_mic_1, Ls_mic_3)."""
+        if t is self.ir_tree:
+            return os.path.splitext(os.path.basename(fila))[0]
         ruta = []
         while fila:
             ruta.insert(0, t.item(fila, "text"))
